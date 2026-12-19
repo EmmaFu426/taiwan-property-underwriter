@@ -74,6 +74,8 @@ def asset_class(building_type: str, use: str = "", floor_text: str = "") -> str:
         return "office"
     if ("商業" in u or "零售" in u) and (f.startswith("一層") or f.startswith("1層")):
         return "shop"
+    if "工廠" in t or "廠辦" in t or "倉庫" in t or "工業" in u or "廠房" in u:
+        return "factory"
     if "透天" in t:
         return "house"
     if "套房" in t:
@@ -288,6 +290,7 @@ def to_sales(raw: pd.DataFrame, county: str) -> pd.DataFrame:
     df["area_ex_park_m2"] = df["area_m2"] - park_a
     df["ping"] = df["area_ex_park_m2"] / PING
     df["ntd_ping"] = df["price_ex_park"] / df["ping"]
+    df["land_ping"] = (_num(raw[cols["land_m2"]]) / PING) if "land_m2" in cols else np.nan   # land share (持分)
     df = df[df["target"].str.contains("建物", na=False)]          # 房地 or 建物; drops land-only and parking-only
     df = df[(df["ping"] > 2) & (df["price_ex_park"] > 0)]
     df = df.drop_duplicates("id") if df["id"].ne("").any() else df

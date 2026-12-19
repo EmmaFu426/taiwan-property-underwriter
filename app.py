@@ -184,15 +184,28 @@ if mode == "develop":
         except (SourceError, OSError, ValueError, KeyError) as e:
             st.warning(T("src_fail", src=T("land_src"), msg=str(e)))
 
-    zone = st.radio(T("dev_zone"), ["住", "商"], horizontal=True, format_func=lambda z: T(f"zone_{z}"))
-    # Pre-sales nearby: same road if there are enough, else the district, last two years.
+    PRODUCTS = ["res", "shop", "office", "factory"]
+    top = st.columns([1, 2])
+    zone = top[0].radio(T("dev_zone"), ["住", "商"], horizontal=True, format_func=lambda z: T(f"zone_{z}"))
+    product = top[1].radio(T("dev_product"), PRODUCTS, horizontal=True, format_func=lambda k: T(f"prod_{k}"),
+                           help=T("dev_product_help"))
+    # What the finished product sells for nearby: pre-sales of that kind, same road if there are enough,
+    # else the district (last two years); for shops, offices and factories with few pre-sales, existing sales.
     pre = presales if presales is not None else pd.DataFrame()
     if not pre.empty:
         pre = pre[~pre["special"] & ~pre["parking_unpriced"] & (pre["district"] == addr.district)]
         pre = pre[pre["date"] >= pre["date"].max() - pd.DateOffset(years=2)] if len(pre) else pre
-    same_road = pre[pre["road"].map(A.road_key) == A.road_key(addr.road)] if len(pre) and addr.road else pre.iloc[0:0]
-    pre_used, pre_lvl = (same_road, "road") if len(same_road) >= 8 else (pre, "district")
+    kinds = lvr.RESIDENTIAL if product == "res" else {product}
+    pre_k = pre[pre["class"].isin(kinds)] if len(pre) else pre
+    same_road = pre_k[pre_k["road"].map(A.road_key) == A.road_key(addr.road)] if len(pre_k) and addr.road else pre_k.iloc[0:0]
+    pre_used, pre_lvl = (same_road, "road") if len(same_road) >= 8 else (pre_k, "district")
     pre_ppp = float(pre_used["ntd_ping"].median()) if len(pre_used) else None
+    price_src = "presale"
+    if product != "res" and len(pre_used) < 8:
+        alt = C.select(sales, addr, product, "ntd_ping", None)
+        if alt.n:
+            pre_ppp, pre_lvl, price_src, n_used = alt.median(), alt.level, "sales", alt.n
+    n_used = len(pre_used) if price_src == "presale" else n_used
     ld = lands if lands is not None else pd.DataFrame()
     if not ld.empty:
         ld = ld[(ld["district"] == addr.district) & (ld["zone_class"] == zone)]
@@ -200,7 +213,8 @@ if mode == "develop":
     land_med = float(ld["ntd_ping_land"].median()) if len(ld) else None
 
     st.markdown("📍 " + " · ".join([
-        T("dev_sum_pre", v=per_ping(pre_ppp), lvl=T(f"lvl_{pre_lvl}"), n=len(pre_used)),
+        T("dev_sum_pre" if price_src == "presale" else "dev_sum_sales", p=T(f"prod_{product}"), v=per_ping(pre_ppp),
+          lvl=T(f"lvl_{pre_lvl}"), n=n_used),
         T("dev_sum_land", z=T(f"zone_{zone}"), v=per_ping(land_med), n=len(ld)),
     ]))
     with st.expander(T("dev_details")):
@@ -227,6 +241,9 @@ if mode == "develop":
         else:
             st.caption(T("dev_no_land"))
 
+    P_RATIO = {"res": 1.65, "shop": 1.6, "office": 1.55, "factory": 1.3}
+    P_BUILD = {"res": 25.0, "shop": 25.0, "office": 27.0, "factory": 15.0}
+    P_PARK = {"res": 40, "shop": 60, "office": 50, "factory": 100}
     st.markdown(f"#### {T('your_terms')}")
     with st.container(border=True):
         r1 = st.columns(3)
@@ -234,31 +251,36 @@ if mode == "develop":
         land_wan = r1[1].number_input(T("dev_land_ask"), 1.0, 5_000.0,
                                       float(round((land_med or 2_000_000) / 1e4, -1)), 10.0, help=T("dev_land_ask_help"))
         sale_wan = r1[2].number_input(T("dev_sale_ppp"), 1.0, 1_000.0, float(round((pre_ppp or 800_000) / 1e4, 1)), 1.0,
-                                      help=T("dev_sale_ppp_help"))
+                                      help=T("dev_sale_ppp_help"), key=f"sale_{product}")
         r2 = st.columns(3)
-        far = r2[0].number_input(T("dev_far"), 20, 2000, 225 if zone == "住" else 440, 5, help=T("dev_far_help"))
-        bonus = r2[1].slider(T("dev_bonus"), 0, 100, 0, 5, format="%d%%", help=T("dev_bonus_help"))
-        build_wan = r2[2].number_input(T("dev_build"), 5.0, 100.0, 25.0, 0.5, help=T("dev_build_help"))
+        far = r2[0].number_input(T("dev_far"), 20, 2000, 225 if zone == "住" else 560, 5, help=T("dev_far_help"))
+        coverage = r2[1].number_input(T("dev_coverage"), 10, 100, 45 if zone == "住" else 70, 5, help=T("dev_coverage_help"))
+        bonus = r2[2].slider(T("dev_bonus"), 0, 100, 0, 5, format="%d%%", help=T("dev_bonus_help"))
+        r3 = st.columns(4)
+        build_wan = r3[0].number_input(T("dev_build"), 5.0, 100.0, P_BUILD[product], 0.5, help=T("dev_build_help"),
+                                       key=f"build_{product}")
+        land_ltv = r3[1].slider(T("dev_land_ltv"), 0, 80, 60, 5, format="%d%%") / 100
+        build_ltv = r3[2].slider(T("dev_build_ltv"), 0, 90, 60, 5, format="%d%%") / 100
+        rate = r3[3].number_input(T("rate"), 0.0, 15.0, 3.0, 0.05, format="%.2f") / 100
+        loan_box = st.empty()
     with st.expander(T("more")):
+        st.caption(T("more_note"))
         e = st.columns(4)
-        sale_ratio = e[0].number_input(T("dev_sale_ratio"), 1.0, 3.0, 1.65, 0.05, help=T("dev_sale_ratio_help"))
+        sale_ratio = e[0].number_input(T("dev_sale_ratio"), 1.0, 3.0, P_RATIO[product], 0.05, help=T("dev_sale_ratio_help"),
+                                       key=f"ratio_{product}")
         gfa_ratio = e[1].number_input(T("dev_gfa_ratio"), 1.0, 4.0, 1.9, 0.05, help=T("dev_gfa_ratio_help"))
-        default_park = int(round(site * far / 100 * (1 + bonus / 100) * sale_ratio / 40))
+        default_park = int(round(site * far / 100 * (1 + bonus / 100) * sale_ratio / P_PARK[product]))
         parking = e[2].number_input(T("dev_parking"), 0, 10_000, default_park, 1)
         park_wan = e[3].number_input(T("dev_park_price"), 0.0, 2_000.0, 250.0, 10.0)
         f = st.columns(4)
         permit = f[0].slider(T("dev_permit"), 0, 5, 1, 1, format=yr_fmt, help=T("dev_permit_help"))
         build_y = f[1].slider(T("dev_build_years"), 1, 8, 3, 1, format=yr_fmt)
-        rate = f[2].number_input(T("rate"), 0.0, 15.0, 3.0, 0.05, format="%.2f") / 100
-        margin_t = f[3].slider(T("dev_margin"), 0, 40, 15, 1, format="%d%%", help=T("dev_margin_help")) / 100
+        margin_t = f[2].slider(T("dev_margin"), 0, 40, 15, 1, format="%d%%", help=T("dev_margin_help")) / 100
+        presale = f[3].number_input(T("dev_presale"), 0.0, 50.0, 10.0, 1.0, help=T("dev_presale_help")) / 100
         g_ = st.columns(4)
         soft = g_[0].number_input(T("dev_soft"), 0.0, 50.0, 10.0, 1.0, help=T("dev_soft_help")) / 100
         selling = g_[1].number_input(T("dev_selling"), 0.0, 30.0, 8.0, 0.5, help=T("dev_selling_help")) / 100
         land_costs = g_[2].number_input(T("dev_land_costs"), 0.0, 20.0, 3.0, 0.5) / 100
-        presale = g_[3].number_input(T("dev_presale"), 0.0, 50.0, 10.0, 1.0, help=T("dev_presale_help")) / 100
-        h_ = st.columns(4)
-        land_ltv = h_[0].slider(T("dev_land_ltv"), 0, 80, 60, 5, format="%d%%") / 100
-        build_ltv = h_[1].slider(T("dev_build_ltv"), 0, 90, 60, 5, format="%d%%") / 100
 
     pj = develop.Project(site_ping=site, land_ppp=land_wan * 1e4, far=far / 100, bonus=bonus / 100,
                          sale_ratio=sale_ratio, gfa_ratio=gfa_ratio, sale_ppp=sale_wan * 1e4, parking=int(parking),
@@ -266,6 +288,9 @@ if mode == "develop":
                          land_costs=land_costs, permit_years=int(permit), build_years=int(build_y),
                          presale_cash=presale, land_ltv=land_ltv, build_ltv=build_ltv, rate=rate, margin=margin_t)
     dr = develop.run(pj)
+    loan_land, loan_build = dr.land * land_ltv, (dr.construction + dr.soft) * build_ltv
+    floors_est = int(round(far * (1 + bonus / 100) / coverage))
+    loan_box.caption(T("dev_loan_line", l=money(loan_land), b=money(loan_build), t=money(loan_land + loan_build)))
     max_land = develop.max_land_ppp(pj)
     be0 = develop.breakeven_sale_ppp(pj, 0.0)
     be_m = develop.breakeven_sale_ppp(pj, margin_t)
@@ -280,7 +305,8 @@ if mode == "develop":
            d=f"{gap * 100:+.0f}%" if gap is not None else "–", med=per_ping(land_med)),
          "green" if gap is not None and gap <= 0 else "red")
     card(k[1], T("dev_q_size"), money(dr.revenue),
-         T("dev_q_size_sub", f=f"{dr.floor_area:,.0f}", s=f"{dr.saleable:,.0f}", b=f"{dr.built:,.0f}", n=int(parking)))
+         T("dev_q_size_sub", f=f"{dr.floor_area:,.0f}", s=f"{dr.saleable:,.0f}", b=f"{dr.built:,.0f}", n=int(parking),
+           fl=floors_est, p=T(f"prod_{product}")))
     card(k[2], T("dev_q_profit"), signed(dr.profit), T("dev_q_profit_sub", m=pct(dr.margin), a=pct(dr.irr)),
          "green" if dr.profit >= 0 else "red")
     k = st.columns(3)
@@ -473,19 +499,40 @@ if mode == "redev":
     with st.container(border=True):
         price_wan = st.slider(T("redev_price"), max(10, int(mv_wan * 0.5)), max(20, int(mv_wan * 1.5)), mv_wan, 10,
                               format=wan_fmt, help=T("price_help"), key="price")
-        r1 = st.columns(3)
-        new_ping = r1[0].number_input(T("redev_new_ping"), 1.0, 1000.0, float(round(ping * 1.0, 1)), 0.5,
-                                      help=T("redev_new_ping_help"))
-        new_ppp = r1[1].number_input(T("redev_new_ppp"), 100_000, 10_000_000, int(round(new_ppp_default, -4)), 10_000,
+        # Zoning decides how much can be rebuilt; the owner receives a share of the new saleable area.
+        land_default = None
+        if not unit_s.empty and unit_s["land_ping"].notna().any():
+            land_default = float(unit_s["land_ping"].dropna().iloc[0])
+        elif not here_s.empty and here_s["land_ping"].notna().any():
+            land_default = float((here_s["land_ping"] / here_s["ping"]).median() * ping)
+        r0_ = st.columns(4)
+        land_share = r0_[0].number_input(T("redev_land"), 0.5, 10_000.0, round(land_default or ping * 0.4, 1), 0.5,
+                                         help=T("redev_land_help"))
+        zone = r0_[1].radio(T("dev_zone"), ["住", "商"], horizontal=True, format_func=lambda z: T(f"zone_{z}"))
+        far = r0_[2].number_input(T("dev_far"), 20, 2000, 225 if zone == "住" else 560, 5, help=T("dev_far_help"))
+        coverage = r0_[3].number_input(T("dev_coverage"), 10, 100, 45 if zone == "住" else 70, 5, help=T("dev_coverage_help"))
+        r1_ = st.columns(3)
+        bonus = r1_[0].slider(T("dev_bonus"), 0, 100, 20, 5, format="%d%%", help=T("redev_bonus_help"))
+        owner_share = r1_[1].slider(T("redev_share"), 20, 80, 50, 1, format="%d%%", help=T("redev_share_help"))
+        sale_ratio_r = 1.65
+        new_ping = land_share * far / 100 * (1 + bonus / 100) * sale_ratio_r * owner_share / 100
+        r1_[2].metric(T("redev_new_ping"), f"{new_ping:,.1f} 坪" if lang == "zh" else f"{new_ping:,.1f} ping",
+                      help=T("redev_new_ping_calc"))
+        st.caption(T("redev_calc_line", l=f"{land_share:,.1f}", f=far, b=bonus, s=sale_ratio_r, o=owner_share,
+                     n=f"{new_ping:,.1f}", fl=int(round(far * (1 + bonus / 100) / coverage)), old=f"{ping:,.1f}"))
+        r1 = st.columns(2)
+        new_ppp = r1[0].number_input(T("redev_new_ppp"), 100_000, 10_000_000, int(round(new_ppp_default, -4)), 10_000,
                                      help=T("redev_new_ppp_help", v=per_ping(new_c.median()), n=new_c.n))
-        wait = r1[2].slider(T("redev_wait"), 1, 15, 6, 1, format=yr_fmt, help=T("redev_wait_help"))
-        r2 = st.columns(4)
-        parking = r2[0].number_input(T("redev_parking"), 0, 10, 0, 1)
-        parking_price = r2[1].number_input(T("redev_parking_price"), 0, 20_000_000, 2_000_000, 100_000,
-                                           disabled=parking == 0)
-        down = r2[2].slider(T("down_pct"), 10, 100, 50, 5, format="%d%%", help=T("redev_down_help"))
-        rate = r2[3].number_input(T("rate"), 0.0, 15.0, 2.5, 0.05, format="%.2f") / 100
+        wait = r1[1].slider(T("redev_wait"), 1, 15, 6, 1, format=yr_fmt, help=T("redev_wait_help"))
+        r2 = st.columns(2)
+        down = r2[0].slider(T("down_pct"), 10, 100, 50, 5, format="%d%%", help=T("redev_down_help"))
+        rate = r2[1].number_input(T("rate"), 0.0, 15.0, 2.5, 0.05, format="%.2f") / 100
     with st.expander(T("more")):
+        st.caption(T("more_note"))
+        d_ = st.columns(3)
+        parking = d_[0].number_input(T("redev_parking"), 0, 10, 0, 1)
+        parking_price = d_[1].number_input(T("redev_parking_price"), 0, 20_000_000, 2_000_000, 100_000,
+                                           disabled=parking == 0)
         e = st.columns(3)
         hold_cost = e[0].number_input(T("redev_hold"), 0, 10_000_000, 30_000, 5_000, help=T("redev_hold_help"))
         subsidy = e[1].number_input(T("redev_subsidy"), 0, 1_000_000, 0, 1_000, help=T("redev_subsidy_help"))
@@ -555,18 +602,32 @@ with st.container(border=True):
     ltv_in = 1 - down / 100
     rate = a[1].number_input(T("rate"), 0.0, 15.0, prof.rate * 100, 0.05, format="%.2f") / 100
     hold = a[2].slider(T("hold_home" if home else "hold"), 1, 30, prof.hold, 1, format=yr_fmt)
+
+    # Income side: rent, vacancy and how much the property may gain in value.
     b = st.columns(3)
     if commercial:
         rent_ppp_in = b[0].number_input(T("rent_ppp_in"), 100, 20_000, int(rent_ppp), 10)
-        occ = b[1].slider(T("occupancy"), 50, 100, 95, 1, format="%d%%")
-        vacancy = 1 - occ / 100
         rent_month = rent_ppp_in * ping
     else:
         rent_month = b[0].number_input(T("rent_saved" if home else "rent_month"), 1_000, 10_000_000,
-                                       int(round(rent_ppp * ping, -2)), 500, key="rent")
-        vacancy = 0.0 if home else 0.5 / 12
-    price_growth = b[2 if commercial else 1].slider(T("price_growth"), -5.0, 8.0, 1.0, 0.5, format="%+.1f%%",
-                                                    help=T("growth_help")) / 100
+                                       int(round(rent_ppp * ping, -2)), 500, key="rent",
+                                       help=T("rent_saved_help") if home else None)
+    if home:
+        vacancy = 0.0
+    else:
+        vacancy = b[1].slider(T("vacancy_pct"), 0, 50, 5 if commercial else 4, 1, format="%d%%",
+                              help=T("vacancy_help")) / 100
+    price_growth = b[1 if home else 2].slider(T("uplift" if commercial else "price_growth"), -5.0, 8.0, 1.0, 0.5,
+                                              format="%+.1f%%", help=T("growth_help")) / 100
+
+    # Cost side: refurbishment up front, taxes and the building's management fee every year.
+    c = st.columns(3)
+    capex = c[0].number_input(T("capex_in"), 0, 1_000_000_000, 0, 50_000, help=T("capex_help"))
+    tax_rate = 0.0007 if home else rules.HOLDING_TAX_RATE["residential" if residential else "commercial"]
+    taxes = c[1].number_input(T("taxes_year"), 0, 100_000_000, int(round(market_value * tax_rate, -2)), 1_000,
+                              help=T("taxes_help"))
+    fee_ppp = {"flat": 80, "house": 0, "shop": 50, "office": 100}[asset]
+    mgmt = c[2].number_input(T("mgmt_month"), 0, 10_000_000, int(round(fee_ppp * ping, -2)), 100, help=T("mgmt_help"))
     loan_line = st.empty()
 
     # 新青安: owner-occupiers only.
@@ -590,6 +651,7 @@ with st.container(border=True):
                 qa_cap = float(rules.QINGAN_CAP[household])
 
 with st.expander(T("more")):
+    st.caption(T("more_note"))
     e = st.columns(4)
     term = e[0].selectbox(T("term"), [20, 30, 40], index=[20, 30, 40].index(prof.term) if prof.term in (20, 30, 40) else 1,
                           format_func=lambda v: f"{v} 年" if lang == "zh" else f"{v} years")
@@ -598,26 +660,19 @@ with st.expander(T("more")):
     target = e[2].slider(T("alt_return" if home else "target"), 0.0, 15.0, prof.target_irr * 100, 0.5, format="%.1f%%",
                          help=T("alt_help") if home else T("target_help")) / 100
     rent_growth = e[3].slider(T("rent_growth"), -3.0, 5.0, 1.0, 0.25, format="%+.2f%%") / 100
-    f = st.columns(4)
-    if not home and not commercial:
-        vacancy = f[0].number_input(T("vac_months"), 0.0, 12.0, 0.5, 0.5) / 12
-    default_cost = int(round(market_value * (0.0007 if home else rules.HOLDING_TAX_RATE[
-        "residential" if residential else "commercial"]) + (3_000 if residential else 10_000), -2))
-    hold_cost = f[1].number_input(T("opex_year") if commercial else T("hold_cost"), 0, 100_000_000, default_cost, 1_000,
-                                  help=T("hold_cost_help"))
-    maint = f[2].number_input(T("maint"), 0.0, 30.0, 3.0 if home else 5.0, 1.0) / 100
-    agency = 0.0 if home else f[3].number_input(T("agency"), 0.0, 20.0, 0.0, 1.0) / 100
     g = st.columns(4)
-    acq = g[0].number_input(T("acq"), 0.0, 10.0, rules.ACQ_COSTS * 100, 0.25, help=T("acq_help")) / 100
-    sell = g[1].number_input(T("sell"), 0.0, 10.0, rules.SELLING_COSTS * 100, 0.25, help=T("sell_help")) / 100
-    capex = g[2].number_input(T("capex"), 0, 100_000_000, 0, 50_000)
-    owners = ["selfuse", "individual", "none"] if home else ["individual", "company", "none"]
-    owner = g[3].selectbox(T("owner"), owners, index=owners.index(prof.owner), format_func=lambda k: T(f"ow_{k}"))
+    maint = g[0].number_input(T("maint"), 0.0, 30.0, 0.0 if home else 3.0, 1.0) / 100
+    agency = 0.0 if home else g[1].number_input(T("agency"), 0.0, 20.0, 0.0, 1.0) / 100
+    acq = g[2].number_input(T("acq"), 0.0, 10.0, rules.ACQ_COSTS * 100, 0.25, help=T("acq_help")) / 100
+    sell = g[3].number_input(T("sell"), 0.0, 10.0, rules.SELLING_COSTS * 100, 0.25, help=T("sell_help")) / 100
     h = st.columns(4)
-    exit_mode = h[0].radio(T("exit_mode"), ["growth", "yield"],
+    owners = ["selfuse", "individual", "none"] if home else ["individual", "company", "none"]
+    owner = h[0].selectbox(T("owner"), owners, index=owners.index(prof.owner), format_func=lambda k: T(f"ow_{k}"))
+    exit_mode = h[1].radio(T("exit_mode"), ["growth", "yield"],
                            format_func=lambda k: T("em_growth" if k == "growth" else "em_yield"))
-    exit_yield = h[1].number_input(T("exit_yield"), 0.5, 15.0, 4.0 if commercial else 2.0, 0.1,
+    exit_yield = h[2].number_input(T("exit_yield"), 0.5, 15.0, 4.0 if commercial else 2.0, 0.1,
                                    disabled=exit_mode != "yield") / 100
+hold_cost = taxes
 
 
 def ltv_for(price: float) -> float:
@@ -625,7 +680,7 @@ def ltv_for(price: float) -> float:
     return min(ltv_in, cap) if cap is not None else ltv_in
 
 
-p = Property(ping=ping, rent_month=rent_month, holding_tax=hold_cost, insurance=0, mgmt_fee_month=0,
+p = Property(ping=ping, rent_month=rent_month, holding_tax=taxes, insurance=0, mgmt_fee_month=mgmt,
              market_value=market_value)
 s = Scenario(price=price_in, acq_costs=acq, target_irr=target, hold=int(hold), ltv=ltv_in, rate=rate, term=int(term),
              rent_growth=rent_growth, vacancy=vacancy, maintenance=maint, agency_fee=agency, exit_mode=exit_mode,
@@ -676,7 +731,7 @@ if home:
               more=T("more_w") if extra_m >= 0 else T("less_w"), n=int(hold),
               v=money(abs(fv)), better=T("better_w") if fv >= 0 else T("worse_w")))
     k = st.columns(4)
-    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in)))
+    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in), r=money(capex)))
     after = pays[jump] if jump is not None else None
     card(k[1], T("q_pay"), money(pay0, full=True),
          T("q_pay_jump", y=jump + 1, m=money(after, full=True)) if jump is not None else T("q_pay_flat", n=int(term)))
@@ -693,7 +748,7 @@ elif commercial:
     st.info(T("com_summary", c=money(cash_in), noi=money(noi), y=pct(res.net_initial_yield, 2),
               m=signed(monthly, True), b=years_txt(back_sale), n=int(hold), p=signed(net_profit), be=rent_pp(be_rent)))
     k = st.columns(3)
-    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in)))
+    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in), r=money(capex)))
     card(k[1], T("q_noi"), money(noi), T("q_noi_sub", y=pct(res.net_initial_yield, 2), g=pct(res.gross_yield, 2)))
     card(k[2], T("q_month"), signed(monthly, True),
          T("q_month_sub", r=money(r0.egi / 12, full=True), m=money(res.debt_service / 12, full=True),
@@ -709,7 +764,7 @@ else:
     st.info(T("rent_summary", c=money(cash_in), m=signed(monthly, True), b=years_txt(back_sale), n=int(hold),
               p=signed(net_profit), a=pct(res.levered_irr)))
     k = st.columns(3)
-    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in)))
+    card(k[0], T("q_cash"), money(cash_in), T("q_cash_sub", d=money(price_in - res.loan), f=money(res.total_cost - price_in), r=money(capex)))
     card(k[1], T("q_month"), signed(monthly, True),
          T("q_month_sub", r=money(r0.egi / 12, full=True), m=money(res.debt_service / 12, full=True),
            c=money(costs_m, full=True), pr=money((res.debt_service - res.interest_by_year[0]) / 12, full=True)), "green" if monthly >= 0 else "red")

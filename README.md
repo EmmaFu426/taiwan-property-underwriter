@@ -31,11 +31,11 @@ are one click away.
 
 | Purpose | You enter | The tool answers |
 |---|---|---|
-| **Buy to let** | price, down payment, rate, years held, rent | cash needed · monthly cash flow · years to get the money back · profit at sale · how the price compares with nearby sales |
+| **Buy to let** | price, down payment, rate, years held, rent, vacancy, refurbishment, taxes, management fee | cash needed · monthly cash flow · years to get the money back · profit at sale · how the price compares with nearby sales |
 | **Buy to live in** | price, down payment, rate (or **新青安 3.0**), years you stay, rent of the same home | monthly payment and when it jumps · cost above renting · whether buying beats renting and investing the down payment |
-| **Shop or office to let** | price, lettable area, rent per ping, occupancy, operating costs | net income and yield · monthly cash flow · payback · **break-even rent per ping** · value added per NT$100 of extra rent |
-| **Developer: land feasibility** | site area, asking land price, zoning, FAR and bonus, pre-sale price, construction cost | **most you can pay for the land** (residual method) · saleable area and total sales · profit, margin and IRR at the asking price · break-even pre-sale price · peak equity · margin sensitivity, against nearby **pre-sale projects (預售屋)** and land sales |
-| **Redevelopment (都更／危老)** | old flat's price, area received, new flat's price per ping, years to completion | cash needed · value of the new flat · profit and annual return · **break-even price per ping of the new flat**, against recent new-building sales nearby |
+| **Shop or office to let** | price, lettable area, rent per ping, vacancy, refurbishment, taxes, management fee, value growth | net income and yield · monthly cash flow · payback · **break-even rent per ping** · value added per NT$100 of extra rent |
+| **Developer: land feasibility** | site area, asking land price, zoning (FAR, coverage), bonus floor area, product (homes, shops, offices, factories), sale price, construction cost, bank financing | **most you can pay for the land** (residual method) · saleable area and total sales · profit, margin and IRR at the asking price · break-even pre-sale price · peak equity · margin sensitivity, against nearby **pre-sale projects (預售屋)** and land sales |
+| **Redevelopment (都更／危老)** | old flat's price, land share and zoning (FAR, coverage, bonus) → area received, new flat's price per ping, years to completion | cash needed · value of the new flat · profit and annual return · **break-even price per ping of the new flat**, against recent new-building sales nearby |
 
 新青安 is offered only to owner-occupiers (letting the home ends the subsidy), with its eligibility checks,
 the loan split into a 新青安 part and a bank part, the stepped subsidised rate (1.775 % → 2.275 %),

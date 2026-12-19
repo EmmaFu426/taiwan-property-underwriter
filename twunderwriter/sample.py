@@ -86,7 +86,8 @@ def sales_csv(seed: int = 7) -> bytes:
             addr = f"臺北市{dist}{road}{n2}號{CN[floor] if floor < 10 else _cn_floor(floor)[:-1]}樓".translate(FW)
             note = "親友、員工、共有人或其他特殊關係間之交易。" if rng.random() < 0.05 else ""
             rows.append([
-                dist, "房地(土地+建物)+車位" if park else "房地(土地+建物)", addr, f"{ping * 0.6:.2f}", "住",
+                dist, "房地(土地+建物)+車位" if park else "房地(土地+建物)", addr,
+                f"{ping * PING * (0.4 if '公寓' in typ else 0.8 if house else 0.15):.2f}", "住",
                 "", "", _roc_date(rng), "土地1建物1車位1" if park else "土地1建物1車位0",
                 "全" if house else _cn_floor(floor), _cn_floor(floors), typ, use, "鋼筋混凝土造", f"{built:03d}0601",
                 f"{area:.2f}", str(int(rng.integers(1, 4))), "2", "1", "有", "有" if not house else "無",
