@@ -83,8 +83,11 @@ def card(col, title: str, value: str, sub: str = "", color: str | None = None) -
 
 
 # ---------------------------------------------------------------- data
+DATA_VERSION = 2          # raise when the cleaning in lvr.py changes, so cached tables are rebuilt
+
+
 @st.cache_data(show_spinner=False, ttl=7 * 86400)
-def load_county(county: str, kind: str, n: int, use_sample: bool):
+def load_county(county: str, kind: str, n: int, use_sample: bool, version: int = DATA_VERSION):
     if use_sample:
         data = {"a": sample.sales_csv, "land": sample.sales_csv, "b": sample.presales_csv, "c": sample.rents_csv}[kind]()
         return lvr.CLEANERS[kind](lvr.read_csv(data), county), ["sample"]
@@ -141,11 +144,11 @@ errors, seasons = {}, []
 sales = rents = None
 with st.spinner(T("loading")):
     try:
-        sales, seasons = load_county(addr.county, "a", n_seasons, use_sample)
+        sales, seasons = load_county(addr.county, "a", n_seasons, use_sample, DATA_VERSION)
     except (SourceError, OSError, ValueError, KeyError) as e:
         errors[T("sales_src")] = str(e)
     try:
-        rents, _ = load_county(addr.county, "c", n_seasons, use_sample)
+        rents, _ = load_county(addr.county, "c", n_seasons, use_sample, DATA_VERSION)
     except (SourceError, OSError, ValueError, KeyError) as e:
         errors[T("rent_src")] = str(e)
 for src, msg in errors.items():
@@ -176,11 +179,11 @@ if mode == "develop":
     presales = lands = None
     with st.spinner(T("loading")):
         try:
-            presales, _ = load_county(addr.county, "b", n_seasons, use_sample)
+            presales, _ = load_county(addr.county, "b", n_seasons, use_sample, DATA_VERSION)
         except (SourceError, OSError, ValueError, KeyError) as e:
             st.warning(T("src_fail", src=T("presale_src"), msg=str(e)))
         try:
-            lands, _ = load_county(addr.county, "land", n_seasons, use_sample)
+            lands, _ = load_county(addr.county, "land", n_seasons, use_sample, DATA_VERSION)
         except (SourceError, OSError, ValueError, KeyError) as e:
             st.warning(T("src_fail", src=T("land_src"), msg=str(e)))
 
@@ -501,9 +504,9 @@ if mode == "redev":
                               format=wan_fmt, help=T("price_help"), key="price")
         # Zoning decides how much can be rebuilt; the owner receives a share of the new saleable area.
         land_default = None
-        if not unit_s.empty and unit_s["land_ping"].notna().any():
+        if "land_ping" in unit_s and unit_s["land_ping"].notna().any():
             land_default = float(unit_s["land_ping"].dropna().iloc[0])
-        elif not here_s.empty and here_s["land_ping"].notna().any():
+        elif "land_ping" in here_s and here_s["land_ping"].notna().any():
             land_default = float((here_s["land_ping"] / here_s["ping"]).median() * ping)
         r0_ = st.columns(4)
         land_share = r0_[0].number_input(T("redev_land"), 0.5, 10_000.0, round(land_default or ping * 0.4, 1), 0.5,
