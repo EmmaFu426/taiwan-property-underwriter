@@ -9,7 +9,7 @@ under Taiwan's mortgage caps and capital-gains tax.
 **Author:** Kai-Ting (Emma) Fu · MSc Data Sciences & Business Analytics, ESSEC – CentraleSupélec ·
 [LinkedIn](https://www.linkedin.com/in/kaitingfu)
 
-**Live demo:** _coming soon (Streamlit Community Cloud)_
+**Live demo:** https://taiwan-property-underwriter-emmafu.streamlit.app
 
 Companion project: [Paris residential underwriter](https://github.com/EmmaFu426/paris-property-underwriter)
 (same model, French data and rules).
