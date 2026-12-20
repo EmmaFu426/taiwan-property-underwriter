@@ -615,12 +615,11 @@ with st.container(border=True):
         rent_month = b[0].number_input(T("rent_saved" if home else "rent_month"), 1_000, 10_000_000,
                                        int(round(rent_ppp * ping, -2)), 500, key="rent",
                                        help=T("rent_saved_help") if home else None)
-    if home:
-        vacancy = 0.0
-    else:
-        vacancy = b[1].slider(T("vacancy_pct"), 0, 50, 5 if commercial else 4, 1, format="%d%%",
-                              help=T("vacancy_help")) / 100
-    price_growth = b[1 if home else 2].slider(T("uplift" if commercial else "price_growth"), -5.0, 8.0, 1.0, 0.5,
+    let = not home and not commercial                 # buy to let: vacancy and fee are set under "more"
+    vacancy = 0.0 if home else 0.04
+    if commercial:
+        vacancy = b[1].slider(T("vacancy_pct"), 0, 50, 5, 1, format="%d%%", help=T("vacancy_help")) / 100
+    price_growth = b[2 if commercial else 1].slider(T("uplift" if commercial else "price_growth"), -5.0, 8.0, 1.0, 0.5,
                                               format="%+.1f%%", help=T("growth_help")) / 100
 
     # Cost side: refurbishment up front, taxes and the building's management fee every year.
@@ -630,7 +629,8 @@ with st.container(border=True):
     taxes = c[1].number_input(T("taxes_year"), 0, 100_000_000, int(round(market_value * tax_rate, -2)), 1_000,
                               help=T("taxes_help"))
     fee_ppp = {"flat": 80, "house": 0, "shop": 50, "office": 100}[asset]
-    mgmt = c[2].number_input(T("mgmt_month"), 0, 10_000_000, int(round(fee_ppp * ping, -2)), 100, help=T("mgmt_help"))
+    mgmt_default = int(round(fee_ppp * ping, -2))
+    mgmt = mgmt_default if let else c[2].number_input(T("mgmt_month"), 0, 10_000_000, mgmt_default, 100, help=T("mgmt_help"))
     loan_line = st.empty()
 
     # 新青安: owner-occupiers only.
@@ -663,6 +663,10 @@ with st.expander(T("more")):
     target = e[2].slider(T("alt_return" if home else "target"), 0.0, 15.0, prof.target_irr * 100, 0.5, format="%.1f%%",
                          help=T("alt_help") if home else T("target_help")) / 100
     rent_growth = e[3].slider(T("rent_growth"), -3.0, 5.0, 1.0, 0.25, format="%+.2f%%") / 100
+    if let:
+        v_ = st.columns(4)
+        vacancy = v_[0].slider(T("vacancy_pct"), 0, 50, 4, 1, format="%d%%", help=T("vacancy_help")) / 100
+        mgmt = v_[1].number_input(T("mgmt_month"), 0, 10_000_000, mgmt_default, 100, help=T("mgmt_help"))
     g = st.columns(4)
     maint = g[0].number_input(T("maint"), 0.0, 30.0, 0.0 if home else 3.0, 1.0) / 100
     agency = 0.0 if home else g[1].number_input(T("agency"), 0.0, 20.0, 0.0, 1.0) / 100
