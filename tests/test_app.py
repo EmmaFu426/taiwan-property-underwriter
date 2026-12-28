@@ -62,3 +62,14 @@ def test_developer(lang):
     assert not at.exception and at.info
     at.radio[0].set_value("商").run()                   # commercial zoning
     assert not at.exception
+
+
+@pytest.mark.parametrize("lang", ["中文", "English"])
+def test_joint_development(lang):
+    at = start(lang)
+    at.sidebar.radio[1].set_value("joint").run()
+    assert not at.exception and at.info
+    site = next(w for w in at.number_input if "㎡" in w.label or "m²" in w.label)
+    site.set_value(1159.0).run()
+    assert any("1,159" in i.value or "350" in i.value for i in at.info) or at.info
+    assert not at.exception

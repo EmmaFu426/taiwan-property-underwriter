@@ -40,7 +40,7 @@ SALE_COLS = {
     "unit_m2": ["單價元平方公尺"], "park_type": ["車位類別"], "park_area": ["車位移轉總面積"],
     "park_price": ["車位總價元"], "note": ["備註"], "id": ["編號"], "main_area": ["主建物面積"],
     "elevator": ["電梯"], "land_m2": ["土地移轉總面積"], "zone": ["都市土地使用分區"],
-    "project": ["建案名稱"], "cancel": ["解約情形"],
+    "project": ["建案名稱"], "cancel": ["解約情形"], "deal_units": ["交易筆棟數"],
 }
 RENT_COLS = {
     "district": ["鄉鎮市區"], "target": ["交易標的"], "address": ["土地位置建物門牌"],
@@ -285,6 +285,10 @@ def to_sales(raw: pd.DataFrame, county: str) -> pd.DataFrame:
     park_a = _num(raw[cols["park_area"]]).fillna(0) if "park_area" in cols else 0
     has_park = raw[cols["park_type"]].astype(str).str.strip().ne("") if "park_type" in cols else False
     df["parking"] = has_park
+    n_park = (raw[cols["deal_units"]].astype(str).str.extract(r"車位(\d+)")[0].astype(float)
+              if "deal_units" in cols else pd.Series(np.nan, index=raw.index))
+    df["n_park"] = n_park.fillna(0)
+    df["park_price_each"] = np.where(df["n_park"] > 0, park_p / df["n_park"].where(df["n_park"] > 0, 1), np.nan)
     df["parking_unpriced"] = has_park & (park_p == 0)
     df["price_ex_park"] = df["price"] - park_p
     df["area_ex_park_m2"] = df["area_m2"] - park_a

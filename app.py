@@ -16,7 +16,7 @@ import streamlit as st
 
 from twunderwriter import address as A
 from twunderwriter import comps as C
-from twunderwriter import develop, engine, lvr, redevelop, report, rules, sample
+from twunderwriter import develop, engine, joint, lvr, redevelop, report, rules, sample
 from twunderwriter.engine import Property, Scenario
 from twunderwriter.http import SourceError
 from twunderwriter.i18n import LIMITS, t
@@ -83,7 +83,7 @@ def card(col, title: str, value: str, sub: str = "", color: str | None = None) -
 
 
 # ---------------------------------------------------------------- data
-DATA_VERSION = 2          # raise when the cleaning in lvr.py changes, so cached tables are rebuilt
+DATA_VERSION = 3          # raise when the cleaning in lvr.py changes, so cached tables are rebuilt
 
 
 @st.cache_data(show_spinner=False, ttl=7 * 86400)
@@ -95,17 +95,17 @@ def load_county(county: str, kind: str, n: int, use_sample: bool, version: int =
 
 
 # ---------------------------------------------------------------- sidebar
-MODES = ["rent", "home", "commercial", "redev", "develop"]
+MODES = ["rent", "home", "commercial", "redev", "develop", "joint"]
 ASSETS = {"flat": "asset_flat", "house": "asset_house", "shop": "asset_shop", "office": "asset_office"}
 with st.sidebar:
     mode = st.radio(T("mode"), MODES, format_func=lambda k: T(f"mode_{k}"))
     st.caption(T(f"mode_{mode}_note"))
-    if mode in ("redev", "develop"):
+    if mode in ("redev", "develop", "joint"):
         asset = "flat"
     else:
         assets = ["shop", "office"] if mode == "commercial" else ["flat", "house"]
         asset = st.radio(T("asset"), assets, format_func=lambda k: T(ASSETS[k]), horizontal=True)
-    if mode in ("home", "redev", "develop"):
+    if mode in ("home", "redev", "develop", "joint"):
         pkey, prof = ("home", HOME) if mode == "home" else ("second", PROFILES["second"])
     else:
         pkeys = list(PROFILES)
@@ -173,6 +173,216 @@ st.subheader(addr.label or q)
 # ================================================================ land development (developer)
 def wan(v) -> str:
     return "–" if v is None or pd.isna(v) else (f"{v / 1e4:,.1f} 萬" if lang == "zh" else f"NT${v:,.0f}")
+
+
+# ================================================================ urban renewal, joint development (developer)
+if mode == "joint":
+    presales = None
+    with st.spinner(T("loading")):
+        try:
+            presales, _ = load_county(addr.county, "b", n_seasons, use_sample, DATA_VERSION)
+        except (SourceError, OSError, ValueError, KeyError) as e:
+            st.warning(T("src_fail", src=T("presale_src"), msg=str(e)))
+    # What new flats and parking sell for nearby: pre-sales, same road if there are enough, else the
+    # district, last two years.
+    pre = presales if presales is not None else pd.DataFrame()
+    if not pre.empty:
+        pre = pre[~pre["special"] & (pre["district"] == addr.district) & pre["class"].isin(lvr.RESIDENTIAL)]
+        pre = pre[pre["date"] >= pre["date"].max() - pd.DateOffset(years=2)] if len(pre) else pre
+    road_pre = pre[pre["road"].map(A.road_key) == A.road_key(addr.road)] if len(pre) and addr.road else pre.iloc[0:0]
+    pre_used, pre_lvl = (road_pre, "road") if len(road_pre) >= 8 else (pre, "district")
+    pre_ok = pre_used[~pre_used["parking_unpriced"]] if len(pre_used) else pre_used
+    pre_ppp = float(pre_ok["ntd_ping"].median()) if len(pre_ok) else None
+    parks = pre["park_price_each"].dropna() if len(pre) else pd.Series(dtype=float)
+    parks = parks[parks > 0]
+    park_med = float(parks.median()) if len(parks) else None
+
+    st.markdown("📍 " + " · ".join([
+        T("dev_sum_pre", p=T("prod_res"), v=per_ping(pre_ppp), lvl=T(f"lvl_{pre_lvl}"), n=len(pre_ok)),
+        T("j_sum_park", v=money(park_med), n=len(parks)),
+    ]))
+    with st.expander(T("dev_details")):
+        st.caption(f"{county_label} · " + T("seasons_used", s=" ＋ ".join(cov) or "–"))
+        if len(pre):
+            g = pre.groupby("project").agg(n=("ntd_ping", "size"), ppp=("ntd_ping", "median"),
+                                           park=("park_price_each", "median"),
+                                           road=("road", "first"), last=("date", "max")).reset_index()
+            g["same"] = g["road"].map(A.road_key) == A.road_key(addr.road)
+            g = g.sort_values(["same", "last"], ascending=[False, False]).head(20)
+            st.markdown(f"**{T('dev_projects')}**")
+            st.dataframe(pd.DataFrame({T("dev_p_name"): g["project"].replace("", "–"), T("dev_p_road"): g["road"],
+                                       T("dev_p_n"): g["n"], T("h_ppp"): (g["ppp"] / 1e4).round(1),
+                                       T("j_p_park"): (g["park"] / 1e4).round(0),
+                                       T("dev_p_last"): g["last"].dt.date}), hide_index=True, width="stretch")
+        else:
+            st.caption(T("dev_no_pre"))
+
+    # Bonus floor area: the items the project expects, added up and capped.
+    with st.expander(T("j_bonus_items")):
+        st.caption(T("j_bonus_note"))
+        btab = pd.DataFrame([{T("j_b_use"): True, T("j_b_level"): lv, T("j_b_item"): it, T("j_b_pct"): p * 100}
+                             for lv, it, p in joint.BONUS_ITEMS])
+        bed = st.data_editor(btab, hide_index=True, width="stretch", num_rows="dynamic",
+                             column_config={T("j_b_pct"): st.column_config.NumberColumn(format="%.1f%%")})
+        bonus_cap = st.number_input(T("j_bonus_cap"), 0, 200, 50, 5)
+        picked = float(bed.loc[bed[T("j_b_use")].fillna(False).astype(bool), T("j_b_pct")].fillna(0).sum())
+        st.caption(T("j_bonus_sum", s=f"{picked:.1f}", c=bonus_cap, u=f"{min(picked, bonus_cap):.1f}"))
+    bonus_default = int(round(min(picked, bonus_cap)))
+
+    st.markdown(f"#### {T('your_terms')}")
+    with st.container(border=True):
+        r1 = st.columns(4)
+        site_m2 = r1[0].number_input(T("j_site"), 10.0, 1_000_000.0, 1000.0, 10.0, help=T("j_site_help"))
+        zone = r1[1].radio(T("dev_zone"), ["住", "商"], horizontal=True, format_func=lambda z: T(f"zone_{z}"))
+        coverage = r1[2].number_input(T("dev_coverage"), 10, 100, 45 if zone == "住" else 70, 5, help=T("dev_coverage_help"))
+        far = r1[3].number_input(T("dev_far"), 20, 2000, 225 if zone == "住" else 560, 5, help=T("dev_far_help"))
+        r2 = st.columns(4)
+        b_ren = r2[0].number_input(T("j_bonus_ren"), 0, 200, bonus_default, 1, help=T("j_bonus_ren_help"),
+                                   key=f"bren_{bonus_default}")
+        b_dis = r2[1].number_input(T("j_bonus_dis"), 0, 100, 30, 1, help=T("j_bonus_dis_help"))
+        owner_pct = r2[2].slider(T("j_owner_share"), 30, 80, 55, 1, format="%d%%", help=T("j_owner_share_help"))
+        cars = r2[3].number_input(T("j_cars"), 0, 5000, int(round(site_m2 * 0.3025 * far / 100 / 18)), 1,
+                                  help=T("j_cars_help"))
+        r3 = st.columns(4)
+        house_wan = r3[0].number_input(T("j_house_ppp"), 1.0, 1000.0, float(round((pre_ppp or 800_000) / 1e4, 1)), 1.0,
+                                       help=T("j_house_ppp_help"))
+        car_wan = r3[1].number_input(T("j_car_price"), 0.0, 2000.0, float(round((park_med or 2_500_000) / 1e4, -1)), 10.0,
+                                     help=T("j_car_price_help"))
+        build_wan = r3[2].number_input(T("dev_build"), 5.0, 100.0, 30.0, 0.5, help=T("dev_build_help"))
+        months = r3[3].number_input(T("j_months"), 6, 120, 48, 6, help=T("j_months_help"))
+        r4 = st.columns(4)
+        old_ping = r4[0].number_input(T("j_old_ping"), 0.0, 100_000.0, round(site_m2 * 0.3025 * 1.6, 1), 1.0,
+                                      help=T("j_old_ping_help"))
+        households = r4[1].number_input(T("j_households"), 0, 10_000, max(1, int(round(old_ping / 30))), 1)
+        build_loan = r4[2].slider(T("j_build_loan"), 0, 90, 70, 5, format="%d%%") / 100
+        rate = r4[3].number_input(T("rate"), 0.0, 15.0, 3.5, 0.05, format="%.2f") / 100
+    with st.expander(T("more")):
+        st.caption(T("more_note"))
+        e = st.columns(4)
+        floors_below = e[0].number_input(T("j_floors_below"), 0, 10, 3, 1)
+        excavation = e[1].number_input(T("j_excavation"), 0.0, 100.0, 72.5, 0.5) / 100
+        new_units = e[2].number_input(T("j_new_units"), 0, 10_000, max(1, int(cars)), 1, help=T("j_new_units_help"))
+        car_split = e[3].slider(T("j_car_split"), 0, 100, 50, 5, format="%d%%") / 100
+        f = st.columns(4)
+        sales_fee = f[0].number_input(T("j_sales_fee"), 0.0, 20.0, 6.0, 0.5) / 100
+        mgmt_fee = f[1].number_input(T("j_mgmt_fee"), 0.0, 20.0, 4.0, 0.5) / 100
+        tax_rate = f[2].number_input(T("j_tax_rate"), 0.0, 10.0, 1.0, 0.1) / 100
+        land_cost = f[3].number_input(T("j_land_cost"), 0.0, 10_000_000.0, 0.0, 100.0, help=T("j_land_cost_help"))
+        g_ = st.columns(4)
+        design_fee = g_[0].number_input(T("j_design"), 0.0, 100_000.0, 2000.0, 100.0)
+        planning_fee = g_[1].number_input(T("j_planning"), 0.0, 100_000.0, 1000.0, 100.0)
+        rent_ppm = g_[2].number_input(T("j_rent_sub"), 0, 10_000, 1000, 100, help=T("j_rent_sub_help")) / 1e4
+        rent_months = g_[3].number_input(T("j_rent_months"), 0, 120, int(months), 6)
+        h_ = st.columns(4)
+        moving = h_[0].number_input(T("j_moving"), 0.0, 1000.0, 5.0, 0.5)
+        wc = h_[1].number_input(T("j_wc"), 0.0, 10_000_000.0, 0.0, 100.0, help=T("j_wc_help"))
+        deposit = h_[2].number_input(T("j_deposit"), 0.0, 100.0, 30.0, 5.0, help=T("j_deposit_help")) / 100
+        years_j = h_[3].number_input(T("j_years"), 0.5, 20.0, 3.5, 0.5)
+
+    jj = joint.Joint(site_m2=site_m2, coverage=coverage / 100, far=far / 100, floors_below=int(floors_below),
+                     excavation=excavation, bonus_renewal=b_ren / 100, bonus_disaster=b_dis / 100, cars=int(cars),
+                     dev_share=1 - owner_pct / 100, dev_car_share=1 - car_split, house_ppp=house_wan, car_price=car_wan,
+                     land_cost=land_cost, build_ppp=build_wan, new_units=int(new_units), sales_fee=sales_fee,
+                     mgmt_fee=mgmt_fee, tax_rate=tax_rate, design_fee=design_fee, planning_fee=planning_fee,
+                     old_ping=old_ping, households=int(households), rent_per_ping_month=rent_ppm,
+                     rent_months=int(rent_months), moving_per_household=moving, build_loan=build_loan, rate=rate,
+                     build_months=int(months), working_capital=wc, buyer_deposit=deposit, years=years_j)
+    jr = joint.run(jj)
+    ja = jr.areas
+    be0 = joint.breakeven_ppp(jj, 0.0)
+    be15 = joint.breakeven_ppp(jj, 0.15)
+    floors_up = (ja.base + ja.renewal + ja.disaster + ja.seasand) / (ja.site_ping * jj.coverage) if jj.coverage else 0
+    wan = lambda v: f"{v:,.0f} 萬" if lang == "zh" else f"NT${v / 100:,.1f}m"  # noqa: E731
+    ping_t = lambda v: f"{v:,.1f} 坪" if lang == "zh" else f"{v:,.1f} ping"  # noqa: E731
+
+    st.markdown(f"#### {T('answers')}")
+    st.info(T("j_summary", b=ping_t(ja.built), s=ping_t(ja.saleable), c=pct(ja.common_ratio), o=f"{ja.owner_per_land:.2f}",
+              sales=wan(jr.sales), cost=wan(jr.total_cost), p=wan(jr.profit), m=pct(jr.margin_on_sales),
+              own=wan(jr.own_cash), be=pct(jr.breakeven_sales_rate)))
+    good = 0.12 <= jr.margin_on_sales
+    k = st.columns(3)
+    card(k[0], T("j_q_size"), ping_t(ja.saleable),
+         T("j_q_size_sub", b=ping_t(ja.built), c=pct(ja.common_ratio), f=f"{floors_up:.0f}"))
+    card(k[1], T("j_q_owner"), ping_t(ja.owner_per_land),
+         T("j_q_owner_sub", r=f"{ja.house_per_land:.2f}", o=owner_pct, c=pct(1 - jj.dev_car_share, 0)))
+    card(k[2], T("j_q_sales"), wan(jr.sales),
+         T("j_q_sales_sub", h=ping_t(jr.dev_houses), p=house_wan, n=f"{jr.dev_cars:.0f}", cp=car_wan))
+    k = st.columns(3)
+    card(k[0], T("j_q_cost"), wan(jr.total_cost),
+         T("j_q_cost_sub", c=wan(jr.costs["construction"]), o=wan(jr.total_cost - jr.costs["construction"])))
+    card(k[1], T("j_q_profit"), wan(jr.profit),
+         T("j_q_profit_sub", m=pct(jr.margin_on_sales), c=pct(jr.margin_on_cost)),
+         "green" if good else "orange" if jr.profit > 0 else "red")
+    card(k[2], T("j_q_cash"), wan(jr.own_cash),
+         T("j_q_cash_sub", l=wan(jr.loans), r=pct(jr.return_on_cash), be=pct(jr.breakeven_sales_rate)))
+    k = st.columns(3)
+    card(k[0], T("j_q_be"), f"{be0:,.1f} 萬/坪" if be0 and lang == "zh" else (f"NT${be0 * 1e4:,.0f}/ping" if be0 else "–"),
+         T("j_q_be_sub", v=f"{be15:,.1f}" if be15 else "–", now=house_wan, pre=per_ping(pre_ppp)))
+
+    with st.expander(T("j_x_areas")):
+        rows_a = [("j_a_site", ja.site_ping), ("j_a_base", ja.base), ("j_a_ren", ja.renewal), ("j_a_dis", ja.disaster),
+                  ("j_a_lobby", ja.lobby), ("j_a_plant", ja.plant), ("j_a_roof", ja.roof), ("j_a_exc", ja.excavation),
+                  ("j_a_park", ja.parking), ("j_a_bcommon", ja.basement_common), ("j_a_gcommon", ja.ground_common),
+                  ("j_a_built", ja.built), ("j_a_balcony", ja.balcony), ("j_a_saleable", ja.saleable)]
+        st.dataframe(pd.DataFrame({T("dev_b_item"): [T(kk) for kk, _ in rows_a],
+                                   T("j_ping"): [round(v, 2) for _, v in rows_a]}), hide_index=True, width="stretch")
+        st.caption(T("j_a_note", c=pct(ja.common_ratio), r=f"{ja.house_per_land:.2f}", o=f"{ja.owner_per_land:.2f}"))
+    with st.expander(T("j_x_costs")):
+        names_c = ["land", "construction", "gas", "sales_fee", "management", "taxes", "design", "planning",
+                   "pre_construction", "warranty", "interest", "rent_moving"]
+        tbl_c = pd.DataFrame({T("dev_b_item"): [T(f"j_c_{n}") for n in names_c] + [T("j_c_total"), T("dev_b_profit")],
+                              T("j_wan"): [jr.costs[n] for n in names_c] + [jr.total_cost, jr.profit],
+                              T("dev_b_share"): [jr.costs[n] / jr.sales for n in names_c] + [jr.total_cost / jr.sales,
+                                                                                           jr.margin_on_sales]})
+        st.dataframe(tbl_c.style.format({T("j_wan"): "{:,.0f}", T("dev_b_share"): "{:.1%}"}), hide_index=True,
+                     width="stretch")
+        st.caption(T("j_c_note"))
+    with st.expander(T("j_x_presale")):
+        pt = joint.presale_table(jj, jr)
+        st.dataframe(pd.DataFrame({T("j_p_rate"): [f"{x['rate']:.0%}" for x in pt],
+                                   T("j_p_dep"): [round(x["deposits"]) for x in pt],
+                                   T("j_p_own"): [round(x["own"]) for x in pt],
+                                   T("j_p_ret"): [pct(x["return"]) for x in pt],
+                                   T("j_p_year"): [pct(x["yearly"]) for x in pt]}), hide_index=True, width="stretch")
+        st.caption(T("j_p_note", d=pct(deposit, 0), y=years_j))
+    with st.expander(T("j_x_phases")):
+        ph = joint.phases(jj, jr)
+        tot = {p: sum(x["pay"] for x in ph if x["phase"] == p) for p in (1, 2, 3, 4)}
+        st.dataframe(pd.DataFrame({T("j_ph"): [T(f"j_ph{p}") for p in tot], T("j_ph_own"): [round(v) for v in tot.values()]}),
+                     hide_index=True, width="stretch")
+        st.caption(T("j_ph_note", t=f"{sum(tot.values()):,.0f}", o=pct(1 - build_loan, 0)))
+        st.dataframe(pd.DataFrame({T("j_ph"): [T(f"j_ph{x['phase']}") for x in ph],
+                                   T("dev_b_item"): [T(f"j_i_{x['item']}") for x in ph],
+                                   T("j_wan"): [round(x["amount"], 1) for x in ph],
+                                   T("j_ph_billed"): [f"{x['billed']:.0%}" for x in ph],
+                                   T("j_ph_ownr"): [f"{x['own']:.0%}" for x in ph],
+                                   T("j_ph_own"): [round(x["pay"], 1) for x in ph]}), hide_index=True, width="stretch")
+    with st.expander(T("j_x_owners")):
+        st.caption(T("j_o_note", o=f"{ja.owner_per_land:.4f}"))
+        otab = pd.DataFrame({T("j_o_unit"): ["A", "B", "C"], T("j_o_land"): [20.0, 15.0, 30.0]})
+        oed = st.data_editor(otab, hide_index=True, width="stretch", num_rows="dynamic")
+        lands_in = [float(v) for v in oed[T("j_o_land")].fillna(0)]
+        alloc = joint.owner_allocation(jj, jr, lands_in)
+        st.dataframe(pd.DataFrame({T("j_o_unit"): list(oed[T("j_o_unit")].fillna("")),
+                                   T("j_o_land"): lands_in,
+                                   T("j_o_house"): [round(x["house"], 2) for x in alloc],
+                                   T("j_o_cars"): [round(x["cars"], 2) for x in alloc],
+                                   T("j_o_value"): [round(x["total"]) for x in alloc]}), hide_index=True, width="stretch")
+    with st.expander(T("j_x_sens")):
+        ps, bs = [-0.1, -0.05, 0, 0.05, 0.1], [-0.1, 0, 0.1]
+        grid = pd.DataFrame([[joint.run(replace(jj, house_ppp=jj.house_ppp * (1 + a_), build_ppp=jj.build_ppp * (1 + b_)))
+                              .margin_on_sales for b_ in bs] for a_ in ps],
+                            index=[f"{jj.house_ppp * (1 + a_):,.1f}" for a_ in ps],
+                            columns=[T("dev_cost_col", v=f"{jj.build_ppp * (1 + b_):,.1f} 萬") for b_ in bs])
+        st.caption(T("j_sens_note"))
+        st.dataframe(grid.map(lambda v: pct(v)), width="stretch")
+    with st.expander(T("j_x_terms")):
+        for line_ in T("j_terms").split("\n"):
+            st.markdown(f"- {line_}")
+    with st.expander(T("limits")):
+        for line_ in LIMITS[lang] + [T("j_limit")]:
+            st.markdown(f"- {line_}")
+    st.stop()
 
 
 if mode == "develop":

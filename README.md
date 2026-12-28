@@ -25,7 +25,7 @@ Companion project: [Paris residential underwriter](https://github.com/EmmaFu426/
 | Returns | NOI, gross and net yield, DSCR, levered and unlevered IRR, equity multiple, NPV, **highest price that still meets your target IRR**, price × growth sensitivity | — |
 | Taiwan rules | Central Bank loan caps by buyer (2nd home 70 %, 3rd+ / company / high-price homes 30 %), 房地合一稅 2.0 at exit (45 / 35 / 20 / 15 %) | rules.py, checked Dec 2026 |
 
-Pick one of five purposes; each answers the few questions an investor asks first, in one sentence
+Pick one of six purposes; each answers the few questions an investor asks first, in one sentence
 and a handful of cards. The detailed records and professional metrics (IRR, NPV, DSCR, sensitivity)
 are one click away.
 
@@ -35,6 +35,7 @@ are one click away.
 | **Buy to live in** | price, down payment, rate (or **新青安 3.0**), years you stay, rent of the same home | monthly payment and when it jumps · cost above renting · whether buying beats renting and investing the down payment |
 | **Shop or office to let** | price, lettable area, rent per ping, vacancy, refurbishment, taxes, management fee, value growth | net income and yield · monthly cash flow · payback · **break-even rent per ping** · value added per NT$100 of extra rent |
 | **Developer: land feasibility** | site area, asking land price, zoning (FAR, coverage), bonus floor area, product (homes, shops, offices, factories), sale price, construction cost, bank financing | **most you can pay for the land** (residual method) · saleable area and total sales · profit, margin and IRR at the asking price · break-even pre-sale price · peak equity · margin sensitivity, against nearby **pre-sale projects (預售屋)** and land sales |
+| **Developer: urban renewal by joint development (都更協議合建)** | site area, zoning, bonus items (capped), owners' share, parking, flat and parking prices, construction cost, existing area and households | floor areas step by step (built, saleable, common-area ratio) · what owners receive per ping of land · developer's sales, itemised costs, profit and margins · own cash, return on it and break-even sales rate · own cash by project phase · each owner's flats, parking and value · sensitivity; checked against a working developer's sheet |
 | **Redevelopment (都更／危老)** | old flat's price, land share and zoning (FAR, coverage, bonus) → area received, new flat's price per ping, years to completion | cash needed · value of the new flat · profit and annual return · **break-even price per ping of the new flat**, against recent new-building sales nearby |
 
 新青安 is offered only to owner-occupiers (letting the home ends the subsidy), with its eligibility checks,
@@ -51,7 +52,7 @@ Results download as an Excel file.
 pip install -r requirements.txt
 streamlit run app.py
 python scripts/check_sources.py      # checks the government download works
-pytest -q                            # 58 tests
+pytest -q                            # 61 tests
 ```
 
 Turn on **Use offline sample data** to try the app without internet.

@@ -371,3 +371,27 @@ def test_unquoted_comma_in_late_field():
     df = lvr.read_csv(("\n".join(text)).encode("utf-8"))
     assert len(df) == len(lvr.read_csv(sample.presales_csv()))
     assert df.iloc[1]["棟及號"].endswith(",2F號") and df.iloc[1]["解約情形"] == cells[-1]
+
+
+def test_joint_development_matches_developer_sheet():
+    """A worked joint-development case (55/45 split): areas, costs, profit, own cash, phases and owners' shares."""
+    from twunderwriter import joint as J
+    j = J.Joint(site_m2=1159, cars=46, house_ppp=120, car_price=300, old_ping=555.77115, households=16,
+                new_units=46, working_capital=6890, dev_share=0.45)
+    r = J.run(j)
+    a = r.areas
+    assert abs(a.built - 2512.47) < 0.01 and abs(a.saleable - 2201.58) < 0.01
+    assert abs(a.common_ratio - 0.27765) < 1e-4 and abs(a.owner_per_land - 3.45373) < 1e-4
+    assert abs(r.sales - 125785.45) < 0.1
+    assert abs(r.total_cost - 101882.85) < 0.1
+    assert abs(r.own_cash - 42230.99) < 0.1
+    assert abs(r.profit - 23902.6) < 0.1
+    assert abs(r.margin_on_sales - 0.19003) < 1e-4 and abs(r.margin_on_cost - 0.23461) < 1e-4
+    assert abs(r.breakeven_sales_rate - 0.33574) < 1e-4
+    ph = J.phases(j, r)
+    totals = [sum(x["pay"] for x in ph if x["phase"] == p) for p in (1, 2, 3, 4)]
+    assert [round(t, 1) for t in totals] == [900.0, 2111.4, 26056.1, 13206.9]
+    owners = J.owner_allocation(j, r, [21.417, 85.0025])
+    assert abs(owners[0]["total"] - 9297.73) < 0.1 and abs(owners[1]["total"] - 36902.02) < 0.1
+    be = J.breakeven_ppp(j)
+    assert abs(J.run(J.Joint(**{**j.__dict__, "house_ppp": be})).profit) < 1
